@@ -1,0 +1,62 @@
+services:
+  edge-primary-1:
+    build:
+      context: ./inference-engine
+    container_name: edge-primary-1
+    restart: always
+    env_file:
+      - .env
+    environment:
+      - NODE_ROLE=primary-jetson
+      - WORKER_ID=edge-primary-1
+      - DATA_DIR=/app/data
+      - MAX_UPLOAD_MB=10
+      - ORT_NUM_THREADS=0
+    volumes:
+      - edge_shared_stats:/app/data
+    expose:
+      - "5000"
+    networks:
+      - jetson_internal
+
+  edge-primary-2:
+    build:
+      context: ./inference-engine
+    container_name: edge-primary-2
+    restart: always
+    env_file:
+      - .env
+    environment:
+      - NODE_ROLE=primary-jetson
+      - WORKER_ID=edge-primary-2
+      - DATA_DIR=/app/data
+      - MAX_UPLOAD_MB=10
+      - ORT_NUM_THREADS=0
+    volumes:
+      - edge_shared_stats:/app/data
+    expose:
+      - "5000"
+    networks:
+      - jetson_internal
+
+  edge-lb:
+    build:
+      context: ./nginx/jetson
+    container_name: edge-lb
+    restart: always
+    depends_on:
+      edge-primary-1:
+        condition: service_healthy
+      edge-primary-2:
+        condition: service_healthy
+    ports:
+      - "80:8080"
+    networks:
+      - jetson_internal
+
+volumes:
+  edge_shared_stats:
+
+networks:
+  jetson_internal:
+    driver: bridge

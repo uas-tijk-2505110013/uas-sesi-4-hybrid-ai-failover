@@ -1,0 +1,62 @@
+services:
+  cloud-backup:
+    build:
+      context: ./inference-engine
+    container_name: cloud-backup
+    restart: always
+    command: ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "1", "--threads", "2", "--timeout", "60", "app:app"]
+    env_file:
+      - .env
+    environment:
+      - NODE_ROLE=cloud-backup
+      - WORKER_ID=cloud-backup
+      - DATA_DIR=/app/data
+      - MAX_UPLOAD_MB=10
+      - ORT_NUM_THREADS=1
+    volumes:
+      - azure_backup_stats:/app/data
+    expose:
+      - "5000"
+    networks:
+      - azure_internal
+
+  dashboard:
+    build:
+      context: ./dashboard
+    container_name: dashboard
+    restart: always
+    expose:
+      - "8000"
+    networks:
+      - azure_internal
+
+  azure-gateway:
+    build:
+      context: ./nginx/azure
+    container_name: azure-gateway
+    restart: always
+    depends_on:
+      cloud-backup:
+        condition: service_healthy
+      dashboard:
+        condition: service_healthy
+    environment:
+      - NGINX_ENVSUBST_FILTER=^(JETSON_VPN_IP|EDGE_TOKEN|UAS_GROUP_HEADER)$$
+      - JETSON_VPN_IP=${JETSON_VPN_IP}
+      - EDGE_TOKEN=${EDGE_TOKEN}
+      - UAS_GROUP_HEADER=${UAS_GROUP_HEADER}
+    volumes:
+      - ./ssl:/etc/nginx/ssl:ro
+      - ./secrets:/etc/nginx/secrets:ro
+    ports:
+      - "80:8080"
+      - "443:8443"
+    networks:
+      - azure_internal
+
+volumes:
+  azure_backup_stats:
+
+networks:
+  azure_internal:
+    driver: bridge

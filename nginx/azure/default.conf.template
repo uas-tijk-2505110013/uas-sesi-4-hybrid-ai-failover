@@ -1,0 +1,92 @@
+limit_req_zone $binary_remote_addr zone=api_limit:10m rate=2r/s;
+limit_req_status 429;
+
+upstream hybrid_ai_cluster {
+    server ${JETSON_VPN_IP}:80 max_fails=1 fail_timeout=5s;
+    server cloud-backup:5000 backup;
+}
+
+upstream dashboard_ui {
+    server dashboard:8000;
+}
+
+server {
+    listen 8080;
+    server_name _;
+
+    add_header X-UAS-Group "${UAS_GROUP_HEADER}" always;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 8443 ssl;
+    server_name _;
+
+    ssl_certificate /etc/nginx/ssl/selfsigned.crt;
+    ssl_certificate_key /etc/nginx/ssl/selfsigned.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    client_max_body_size 10M;
+    add_header X-UAS-Group "${UAS_GROUP_HEADER}" always;
+
+    location = /gateway-health {
+        access_log off;
+        return 200 "azure-gateway-ok\n";
+    }
+
+    location = / {
+        proxy_pass http://dashboard_ui;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
+    location ^~ /admin {
+        auth_basic "UAS Restricted Admin";
+        auth_basic_user_file /etc/nginx/secrets/.htpasswd;
+
+        proxy_pass http://dashboard_ui;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+
+    location ~ ^/api/stats/(reset|export)$ {
+        auth_basic "UAS Restricted Admin";
+        auth_basic_user_file /etc/nginx/secrets/.htpasswd;
+
+        limit_req zone=api_limit burst=2 nodelay;
+
+        proxy_pass http://hybrid_ai_cluster;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Edge-Token "${EDGE_TOKEN}";
+
+        proxy_connect_timeout 2s;
+        proxy_send_timeout 20s;
+        proxy_read_timeout 20s;
+        proxy_next_upstream error timeout invalid_header http_500 http_502 http_503 http_504 non_idempotent;
+        proxy_next_upstream_tries 2;
+    }
+
+    location /api/ {
+        limit_req zone=api_limit burst=2 nodelay;
+
+        proxy_pass http://hybrid_ai_cluster;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Edge-Token "${EDGE_TOKEN}";
+
+        proxy_connect_timeout 2s;
+        proxy_send_timeout 30s;
+        proxy_read_timeout 30s;
+        proxy_next_upstream error timeout invalid_header http_500 http_502 http_503 http_504 non_idempotent;
+        proxy_next_upstream_tries 2;
+    }
+}
