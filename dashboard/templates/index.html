@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UAS Sesi 4 — Two-Tier Hybrid Cloud–Edge AI Failover</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#f1f5f9; --muted:#94a3b8; --primary:#22c55e; --backup:#f59e0b; --accent:#38bdf8; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); padding:16px; }
+    .wrap { max-width:980px; margin:0 auto; }
+    .topbar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
+    a.btn-link { color:#f8fafc; background:#334155; text-decoration:none; padding:8px 12px; border-radius:8px; font-size:0.85rem; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; margin-bottom:16px; }
+    .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+    input[type=file] { flex:1; min-width:220px; background:#0f172a; color:var(--text); border:1px solid var(--border); padding:10px; border-radius:8px; }
+    button { background:var(--accent); color:#0f172a; font-weight:700; border:none; padding:11px 18px; border-radius:8px; cursor:pointer; }
+    button:disabled { opacity:0.5; cursor:not-allowed; }
+    .banner { padding:10px 14px; border-radius:10px; font-weight:700; margin-bottom:12px; display:none; }
+    .banner.primary { background:#052e16; border:1px solid #16a34a; color:#86efac; }
+    .banner.backup { background:#451a03; border:1px solid #d97706; color:#fde68a; }
+    .badge { display:inline-block; padding:4px 10px; border-radius:999px; font-size:0.8rem; background:#0f172a; border:1px solid var(--border); margin-right:6px; margin-bottom:6px; }
+    .badge strong { color:var(--accent); }
+    .badge.worker strong { color:var(--primary); }
+    .err { color:#fecaca; background:#450a0a; border:1px solid #991b1b; padding:10px 12px; border-radius:8px; margin-top:12px; display:none; }
+    .bar-bg { background:#0f172a; border-radius:6px; height:10px; overflow:hidden; margin-top:4px; }
+    .bar-fg { background:var(--accent); height:100%; }
+    .pred-item { padding:10px 0; border-bottom:1px solid var(--border); }
+    img.preview { width:100%; max-height:360px; object-fit:contain; border-radius:8px; border:1px solid var(--border); background:#020617; margin-top:12px; }
+    table { width:100%; border-collapse:collapse; font-size:0.84rem; margin-top:8px; }
+    th, td { text-align:left; padding:8px; border-bottom:1px solid var(--border); }
+    th { color:var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div>
+        <h1 style="margin:0; font-size:1.45rem;">Two-Tier Hybrid Cloud–Edge AI Failover</h1>
+        <p style="margin:4px 0 0; color:#94a3b8; font-size:0.9rem;">UAS Sesi 4 — Primary Cluster: Jetson (<code>aarch64</code>) &rarr; Failover Backup: Azure (<code>x86_64</code>)</p>
+      </div>
+      <a class="btn-link" href="/admin">Panel Admin (Basic Auth)</a>
+    </div>
+
+    <div class="card">
+      <form id="uploadForm" class="row">
+        <input id="fileInput" type="file" accept="image/*" required />
+        <button id="submitBtn" type="submit">Analisis Gambar</button>
+      </form>
+      <div id="errBox" class="err"></div>
+      <img id="previewImg" class="preview" style="display:none;" alt="Preview Foto" />
+
+      <div id="resultBox" style="display:none; margin-top:14px;">
+        <div id="nodeBanner" class="banner"></div>
+        <div id="metaBadges"></div>
+        <h3 style="margin:12px 0 6px;">Top-3 Prediksi</h3>
+        <div id="predList"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between;">
+        <h2 style="margin:0; font-size:1.1rem;">Statistik Node &amp; Distribusi Worker Aktif</h2>
+        <button type="button" onclick="loadStats()">Refresh Statistik</button>
+      </div>
+      <div id="statsSummary" style="margin-top:10px;"></div>
+      <table>
+        <thead><tr><th>Waktu (UTC)</th><th>File</th><th>Top-1</th><th>Inferensi</th><th>Node Role</th><th>Worker</th><th>Arch / Kernel</th></tr></thead>
+        <tbody id="histBody"><tr><td colspan="7" style="color:#94a3b8;">Memuat statistik...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById("uploadForm");
+    const fileInput = document.getElementById("fileInput");
+    const submitBtn = document.getElementById("submitBtn");
+    const errBox = document.getElementById("errBox");
+    const previewImg = document.getElementById("previewImg");
+    const resultBox = document.getElementById("resultBox");
+    const nodeBanner = document.getElementById("nodeBanner");
+
+    fileInput.addEventListener("change", () => {
+      const f = fileInput.files[0];
+      if (f) {
+        previewImg.src = URL.createObjectURL(f);
+        previewImg.style.display = "block";
+      }
+    });
+
+    async function loadStats() {
+      try {
+        const res = await fetch("/api/stats");
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        const srv = data.server || {};
+        const wc = data.worker_counts || {};
+        const workerBadges = Object.entries(wc).map(
+          ([k, v]) => `<span class="badge worker">${k}: <strong>${v} req</strong></span>`
+        ).join("");
+
+        document.getElementById("statsSummary").innerHTML =
+          `<span class="badge">Node Aktif: <strong>${srv.node_role || "-"}</strong></span>` +
+          `<span class="badge worker">Responder: <strong>${srv.worker_id || srv.hostname || "-"}</strong></span>` +
+          `<span class="badge">Arch: <strong>${srv.architecture || "-"}</strong></span>` +
+          `<span class="badge">Kernel: <strong>${srv.kernel || "-"}</strong></span>` +
+          `<span class="badge">Total Request: <strong>${data.total_requests ?? 0}</strong></span>` +
+          workerBadges;
+
+        const rows = (data.history || []).slice(0, 25).map(h =>
+          `<tr><td>${(h.timestamp||"").replace("T"," ").slice(0,19)}</td><td>${h.filename}</td><td><strong>${h.top1_label}</strong> (${h.top1_confidence_pct}%)</td><td>${h.inference_ms} ms</td><td>${h.node_role}</td><td><strong>${h.handled_by || "-"}</strong></td><td>${h.architecture} / ${h.kernel}</td></tr>`
+        ).join("");
+        document.getElementById("histBody").innerHTML = rows || `<tr><td colspan="7" style="color:#94a3b8;">Belum ada statistik inferensi.</td></tr>`;
+      } catch (e) {
+        document.getElementById("histBody").innerHTML = `<tr><td colspan="7" style="color:#fca5a5;">Gagal memuat statistik: ${e.message}</td></tr>`;
+      }
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errBox.style.display = "none";
+      const file = fileInput.files[0];
+      if (!file) return;
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Memproses inferensi...";
+      try {
+        const fd = new FormData();
+        fd.append("image", file);
+        const res = await fetch("/api/predict", { method: "POST", body: fd });
+        const text = await res.text();
+        let data;
+        try { data = JSON.parse(text); } catch { throw new Error(`HTTP ${res.status}: ${text.slice(0,160)}`); }
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+        const srv = data.server || {};
+        const isBackup = (srv.node_role || "").toLowerCase().includes("backup") || (srv.architecture || "").toLowerCase().includes("x86");
+        const workerName = srv.worker_id || srv.hostname || "-";
+        nodeBanner.className = "banner " + (isBackup ? "backup" : "primary");
+        nodeBanner.textContent = isBackup
+          ? `FAILOVER AKTIF — Dialihkan ke Cloud Backup (${srv.node_role} | worker: ${workerName} | ${srv.architecture})`
+          : `NORMAL (PRIMARY EDGE CLUSTER) — Diproses oleh Edge AI (${srv.node_role} | worker: ${workerName} | ${srv.architecture})`;
+        nodeBanner.style.display = "block";
+
+        document.getElementById("metaBadges").innerHTML =
+          `<span class="badge worker">Worker ID: <strong>${workerName}</strong></span>` +
+          `<span class="badge">Inferensi: <strong>${data.inference_ms} ms</strong></span>` +
+          `<span class="badge">Node Role: <strong>${srv.node_role}</strong></span>` +
+          `<span class="badge">Arch: <strong>${srv.architecture}</strong></span>` +
+          `<span class="badge">Kernel: <strong>${srv.kernel}</strong></span>` +
+          (srv.soc_temp_c !== null && srv.soc_temp_c !== undefined ? `<span class="badge">SoC Temp: <strong>${srv.soc_temp_c} °C</strong></span>` : "");
+
+        document.getElementById("predList").innerHTML = (data.predictions || []).map((p, idx) =>
+          `<div class="pred-item">` +
+          `<div style="display:flex;justify-content:space-between;"><strong>#${idx+1} ${p.label}</strong><span>${p.confidence_pct}%</span></div>` +
+          `<div class="bar-bg"><div class="bar-fg" style="width:${Math.min(100, p.confidence_pct)}%"></div></div>` +
+          `</div>`
+        ).join("");
+
+        resultBox.style.display = "block";
+        loadStats();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = "block";
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Analisis Gambar";
+      }
+    });
+
+    loadStats();
+  </script>
+</body>
+</html>

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Panel Admin — UAS Sesi 4 Two-Tier Hybrid Failover</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#f1f5f9; --muted:#94a3b8; --accent:#38bdf8; --ok:#22c55e; --danger:#ef4444; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); padding:20px; }
+    .wrap { max-width:860px; margin:0 auto; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:18px; margin-bottom:16px; }
+    a { color:var(--accent); text-decoration:none; }
+    .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+    button, a.btn { display:inline-block; font-weight:700; border:none; padding:10px 16px; border-radius:8px; cursor:pointer; font-size:0.9rem; }
+    .btn-primary { background:var(--accent); color:#0f172a; }
+    .btn-danger { background:var(--danger); color:#fff; }
+    .badge { display:inline-block; padding:5px 11px; border-radius:999px; font-size:0.82rem; background:#0f172a; border:1px solid var(--border); margin-right:6px; margin-bottom:6px; }
+    .badge strong { color:var(--ok); }
+    table { width:100%; border-collapse:collapse; font-size:0.88rem; margin-top:10px; }
+    th, td { text-align:left; padding:8px; border-bottom:1px solid var(--border); }
+    th { color:var(--muted); }
+    #msg { margin-top:12px; font-size:0.92rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1 style="margin:0 0 6px;">Panel Admin — Manajemen Node Hybrid AI</h1>
+    <p style="margin:0 0 16px;"><a href="/">&larr; Kembali ke Dashboard Publik</a></p>
+
+    <div class="card">
+      <p style="margin-top:0; color:#cbd5e1;">
+        Halaman <code>/admin</code> beserta endpoint <code>/api/stats/reset</code> dan <code>/api/stats/export</code>
+        wajib dilindungi menggunakan <strong>HTTP Basic Auth</strong> pada Nginx Azure.
+      </p>
+      <div id="adminBadges">Memuat status node...</div>
+      <table>
+        <thead><tr><th>NodeRole:WorkerID</th><th>Jumlah Request Ditangani</th></tr></thead>
+        <tbody id="workerBody"><tr><td colspan="2" style="color:#94a3b8;">Memuat...</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0; font-size:1.05rem;">Aksi Administrasi</h2>
+      <div class="row">
+        <a class="btn btn-primary" href="/api/stats/export">Export Statistik (JSON)</a>
+        <button class="btn-danger" type="button" onclick="resetStats()">Reset Statistik Node Aktif</button>
+        <button class="btn-primary" type="button" onclick="loadAdminStats()">Refresh</button>
+      </div>
+      <div id="msg"></div>
+    </div>
+  </div>
+
+  <script>
+    async function loadAdminStats() {
+      try {
+        const res = await fetch("/api/stats");
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        const srv = data.server || {};
+        document.getElementById("adminBadges").innerHTML =
+          `<span class="badge">Node Role: <strong>${srv.node_role || "-"}</strong></span>` +
+          `<span class="badge">Worker ID: <strong>${srv.worker_id || srv.hostname || "-"}</strong></span>` +
+          `<span class="badge">Arch: <strong>${srv.architecture || "-"}</strong></span>` +
+          `<span class="badge">Kernel: <strong>${srv.kernel || "-"}</strong></span>` +
+          `<span class="badge">Total Request: <strong>${data.total_requests ?? 0}</strong></span>`;
+        const entries = Object.entries(data.worker_counts || {});
+        document.getElementById("workerBody").innerHTML = entries.length
+          ? entries.map(([k, v]) => `<tr><td><strong>${k}</strong></td><td>${v}</td></tr>`).join("")
+          : `<tr><td colspan="2" style="color:#94a3b8;">Belum ada riwayat pada node ini.</td></tr>`;
+      } catch (e) {
+        document.getElementById("adminBadges").textContent = "Gagal memuat statistik: " + e.message;
+      }
+    }
+
+    async function resetStats() {
+      if (!confirm("Yakin ingin mereset statistik pada node aktif?")) return;
+      const msg = document.getElementById("msg");
+      msg.textContent = "Mereset...";
+      try {
+        const res = await fetch("/api/stats/reset", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        msg.style.color = "#86efac";
+        msg.textContent = data.message || "Statistik berhasil direset.";
+        loadAdminStats();
+      } catch (e) {
+        msg.style.color = "#fca5a5";
+        msg.textContent = "Gagal reset: " + e.message;
+      }
+    }
+
+    loadAdminStats();
+  </script>
+</body>
+</html>

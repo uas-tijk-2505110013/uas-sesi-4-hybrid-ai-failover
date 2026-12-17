@@ -1,0 +1,5 @@
+flask>=3.0.0
+gunicorn>=22.0.0
+numpy>=1.24.0
+opencv-python-headless>=4.9.0
+onnxruntime>=1.18.0
