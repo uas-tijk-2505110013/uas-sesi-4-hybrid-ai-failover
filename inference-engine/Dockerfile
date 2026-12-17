@@ -10,7 +10,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir \
+    "flask>=3.0.0" \
+    "gunicorn>=22.0.0" \
+    "numpy==1.26.4" \
+    "opencv-python-headless==4.10.0.84" \
+    "onnxruntime==1.18.1"
 
 COPY . .
 
